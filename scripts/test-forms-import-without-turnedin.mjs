@@ -105,3 +105,28 @@ console.log('PASS: Forms completo importa con y sin TURNED_IN; preserva notas ex
  assert.equal(subs[2].assignedGrade,40);
  assert.equal(ctx.importarCalificacionesFormsActividad_(course,work).unchanged,2);
 }
+
+ // Regression for a newly created coursework with a public responder URL and
+ // no registry association. Reject lookalike and ambiguous matches before writes.
+{
+ const publicUrl='https://docs.google.com/forms/d/e/PUBLIC_TEST/viewform';
+ const item={getType:()=> 'MULTIPLE_CHOICE',getId:()=>1,asMultipleChoiceItem:()=>({getPoints:()=>100})};
+ const candidate=(id,url)=>({getId:()=>id,getPublishedUrl:()=>url,getEditUrl:()=> 'https://docs.google.com/forms/d/'+id+'/edit',isQuiz:()=>true,getItems:()=>[item],getResponses:()=>[{getRespondentEmail:()=> 'student@example.edu',getTimestamp:()=>new Date(0),getGradableItemResponses:()=>[{getItem:()=>item,getScore:()=>85}]}]});
+ const forms={wrong:candidate('wrong',publicUrl.replace('PUBLIC_TEST','OTHER')),right:candidate('right',publicUrl)};
+ const sub={id:'s1',userId:'u1',state:'CREATED',draftGrade:0};
+ let writes=0, inventory=['wrong','right'];
+ const ctx={QUIZ_PIPELINE:{SPREADSHEET_ID:'test',QUIZZES_SHEET:'quizzes'},
+ SpreadsheetApp:{openById:()=>({getSheetByName:()=>null})},
+ FormApp:{openByUrl(){throw Error('public URL not directly editable');},openById:id=>forms[id]},
+ MimeType:{GOOGLE_FORMS:'forms'},DriveApp:{getFilesByType(){let i=0;return {hasNext:()=>i<inventory.length,next:()=>({getId:()=>inventory[i++]})};}},
+ LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},
+ Classroom:{Courses:{Students:{list:()=>({students:[{userId:'u1',profile:{emailAddress:'student@example.edu'}}]})},CourseWork:{get:()=>({maxPoints:100,materials:[{link:{url:publicUrl+'?usp=sharing'}}]}),StudentSubmissions:{list:()=>({studentSubmissions:[sub]}),get:()=>({...sub}),patch:(body,_c,_w,_id,opt)=>{assert.equal(opt.updateMask,'draftGrade');assert.deepEqual(Object.keys(body),['draftGrade']);sub.draftGrade=body.draftGrade;writes++;}}}}}};
+ vm.createContext(ctx);
+ vm.runInContext(extract(monitor,'importarCalificacionesFormsActividad_'),ctx);
+ const run=()=>ctx.importarCalificacionesFormsActividad_('123','456');
+ assert.equal(run().formId,'right');assert.equal(sub.draftGrade,85);assert.equal(writes,1);
+ assert.equal(run().unchanged,1);assert.equal(writes,1);
+ inventory=['wrong'];assert.throws(run,/FORMS_LINK_NOT_RESOLVABLE/);assert.equal(writes,1);
+ forms.other=candidate('other',publicUrl);inventory=['right','other'];assert.throws(run,/FORMS_LINK_AMBIGUOUS/);assert.equal(writes,1);
+ console.log('PASS: public responder URL exact match, missing/ambiguous fail closed, draft-only and idempotence');
+}
