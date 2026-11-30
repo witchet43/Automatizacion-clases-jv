@@ -9,6 +9,7 @@
     "src/65_QuizAsistenciaWebApp.gs",
     "mcp-cloud-run/server.mjs",
     "scripts/test-grade-closure-resilience.mjs",
-    "mcp-cloud-run/tests/discovery.test.mjs"
+    "mcp-cloud-run/tests/discovery.test.mjs",
+    "scripts/test-static-webapp-contract.mjs"
   ]
 }
