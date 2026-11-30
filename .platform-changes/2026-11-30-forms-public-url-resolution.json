@@ -1,0 +1,11 @@
+{
+  "mode": "PLATFORM_CHANGE",
+  "authorized": true,
+  "requestedByUser": true,
+  "authorizationText": "Localiza el archivo y la instrucción exacta que lo generan. Y haz la corrección aplicada. Y la certificación funcional.",
+  "reason": "Resolve existing public Forms URL by exact identity in authorized Drive inventory; retain canonical grading and draft-only safety.",
+  "allowedChangedPaths": [
+    "src/04_MonitorCalificaciones.gs",
+    "scripts/test-forms-import-without-turnedin.mjs"
+  ]
+}
