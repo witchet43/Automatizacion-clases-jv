@@ -28,8 +28,9 @@ function procesarSolicitudRecalculoFinalUnidadCero_() {
 }
 
 /** Motor único de cálculo; su semántica se deriva de ACADEMIC_POLICY.UNIT_GRADING. */
-function calcularPromediosDirectoClassroomConCeros_(ss,courseId,unidad){
-  const policy=politicaCalificacionUnidad_(courseId);
+function calcularPromediosDirectoClassroomConCeros_(ss,courseId,unidad,opciones){
+  const policy=politicaCalificacionUnidad_(courseId,opciones);
+  const completo=policy.modoActividades==='COMPLETO';
   const unitPolicy=ACADEMIC_POLICY.UNIT_GRADING;
   if(unitPolicy.SCOPE!=='EXACT_UNIT_PUBLISHED'||unitPolicy.TOUCH_OTHER_UNITS!==false){
     throw new Error('La política canónica no autoriza el cierre estricto solicitado.');
@@ -60,8 +61,8 @@ function calcularPromediosDirectoClassroomConCeros_(ss,courseId,unidad){
   // Algoritmos y Estructuras de Datos, Unidad 1, el 04-nov-2026.
   // No se eliminan ni reclasifican los exámenes; el no oficial queda
   // excluido de AMBOS componentes (70% y 30%) del promedio.
-  const oficialUnidadUno=String(courseId)==='871156334717'&&
-    String(unidad).trim().toLowerCase()==='unidad 1'?'878569197406':'';
+  const oficialUnidadUno=policy.examCourseWorkId||(String(courseId)==='871156334717'&&
+    String(unidad).trim().toLowerCase()==='unidad 1'?'878569197406':'');
   const clasificados=all.map(w=>({
     classroomId:String(w.id),titulo:String(w.title||''),maxPoints:Number(w.maxPoints),
     associatedWithDeveloper:w.associatedWithDeveloper,
@@ -74,13 +75,13 @@ function calcularPromediosDirectoClassroomConCeros_(ss,courseId,unidad){
     ?clasificados.filter(w=>!w.esExamen||w.classroomId===oficialUnidadUno)
     :clasificados;
   const examenes=instrumentos.filter(x=>x.esExamen),noExamen=instrumentos.filter(x=>!x.esExamen);
-  if(examenes.length!==1) throw new Error('Se esperaba exactamente 1 examen publicado en '+unidad+'; encontrados: '+examenes.length+'.');
-  if(!noExamen.length) throw new Error('No hay instrumentos no-examen publicados en '+unidad+'.');
+  if(policy.examWeight>0&&examenes.length!==1) throw new Error('Se esperaba exactamente 1 examen publicado en '+unidad+'; encontrados: '+examenes.length+'.');
+  if(!completo&&policy.nonExamWeight>0&&!noExamen.length) throw new Error('No hay instrumentos no-examen publicados en '+unidad+'.');
 
-  const grades={};instrumentos.forEach(w=>grades[w.classroomId]=entregasPorAlumnoPromedio_(courseId,w.classroomId));
+  const grades={};instrumentos.filter(w=>w.esExamen?policy.examWeight>0:(!completo&&policy.nonExamWeight>0)).forEach(w=>grades[w.classroomId]=entregasPorAlumnoPromedio_(courseId,w.classroomId));
   const students=listarAlumnosPromedio_(courseId),rows=[];let faltantesComoCero=0;
 
-  const deliveryAudit=calificarTrabajosCierrePorEntrega_(courseId,noExamen,grades,students,unitPolicy);
+  const deliveryAudit=completo||policy.nonExamWeight===0?{counts:{written:0,skipped:true,mode:completo?'COMPLETO':'ZERO_WEIGHT'},derived:{}}:calificarTrabajosCierrePorEntrega_(courseId,noExamen,grades,students,unitPolicy);
 
   students.forEach(student=>{
     const uid=String(student.userId),nombre=student.profile&&student.profile.name?student.profile.name.fullName:uid,email=student.profile&&student.profile.emailAddress?student.profile.emailAddress:'';
@@ -96,8 +97,8 @@ function calcularPromediosDirectoClassroomConCeros_(ss,courseId,unidad){
       }
       return normalizarNota_(sub,w.maxPoints);
     };
-    const exam=promedioSimple_(examenes.map(w=>norm(w,true)));
-    const non=promedioSimple_(noExamen.map(w=>norm(w,false)));
+    const exam=policy.examWeight===0?0:promedioSimple_(examenes.map(w=>norm(w,true)));
+    const non=completo?100:policy.nonExamWeight===0?0:promedioSimple_(noExamen.map(w=>norm(w,false)));
     const final=redondearCalificacionFinalCanonica_(exam*policy.examWeight+non*policy.nonExamWeight);
     rows.push([
       new Date(),String(courseId),unidad,uid,nombre,email,
