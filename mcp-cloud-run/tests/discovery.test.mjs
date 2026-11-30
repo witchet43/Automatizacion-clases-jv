@@ -46,7 +46,7 @@ test('MCP discovers tools but rejects all unauthenticated academic operations',a
     const names=(r.json.result?.tools||[]).map(x=>x.name);
     const expected=['gateway_status','consultar_despliegues_mcp','consultar_ejecucion_mcp',
       'iniciar_despliegue_mcp','verificar_despliegue','diagnosticar_clase',
-      'auditar_recursos','crear_recurso','listar_entregas','calificar_entrega_draft',
+      'auditar_recursos','crear_recurso','listar_entregas','calificar_entrega_draft','registrar_calificaciones_draft',
       'cerrar_materia','cerrar_unidad','importar_calificaciones_forms','anexar_formulario_original'];
     assert.deepEqual(names.slice().sort(),expected.slice().sort());
     // Discovery metadata is public, but all tool invocation requires scoped OAuth.
@@ -61,12 +61,15 @@ test('MCP discovers tools but rejects all unauthenticated academic operations',a
       [{type:'oauth2',scopes:['academic.read']}],
       'Student submissions require authenticated academic.read');
     for(const protectedTool of ['iniciar_despliegue_mcp','crear_recurso',
-      'calificar_entrega_draft','cerrar_materia','cerrar_unidad','importar_calificaciones_forms','anexar_formulario_original']){
+      'calificar_entrega_draft','registrar_calificaciones_draft','cerrar_materia','cerrar_unidad','importar_calificaciones_forms','anexar_formulario_original']){
       assert.deepEqual(discovered.get(protectedTool)?.securitySchemes,
         [{type:'oauth2',scopes:['academic.close_unit']}],
         protectedTool+' must require scoped OAuth');
     }
     r=await rpc(base,'tools/call',{name:'importar_calificaciones_forms',arguments:{courseId:'871149624583',courseWorkId:'101',confirmar:true,requestId:'forms_import_test_002'}},5);
+    assert.equal(r.status,401);
+    assert.match(r.headers.get('www-authenticate'),/academic.close_unit/);
+    r=await rpc(base,'tools/call',{name:'registrar_calificaciones_draft',arguments:{courseId:'871149624583',courseWorkId:'101',calificaciones:[{userId:'123',grade:70}],confirmar:true,requestId:'calculated_grade_test_001'}},6);
     assert.equal(r.status,401);
     assert.match(r.headers.get('www-authenticate'),/academic.close_unit/);
     r=await rpc(base,'tools/call',{name:'gateway_status',arguments:{}},3);
