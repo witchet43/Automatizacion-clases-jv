@@ -8,6 +8,7 @@
     "src/18_PoliticaCalificacionesDraft.gs",
     "src/65_QuizAsistenciaWebApp.gs",
     "mcp-cloud-run/server.mjs",
-    "scripts/test-grade-closure-resilience.mjs"
+    "scripts/test-grade-closure-resilience.mjs",
+    "mcp-cloud-run/tests/discovery.test.mjs"
   ]
 }
