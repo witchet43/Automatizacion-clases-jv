@@ -49,10 +49,16 @@ function cerrarUnidad(params) {
     const p = normalizarParametrosOperacion_(params);
     if (!p.courseId) throw new Error('cerrarUnidad requiere courseId.');
     const unidad = normalizarUnidadOperacion_(p.unidad);
+    // Validate the entire explicit policy before any academic write.
+    const opciones = {ponderaciones:p.ponderaciones,modoActividades:p.modoActividades,examCourseWorkId:p.examCourseWorkId};
+    politicaCalificacionUnidad_(p.courseId,opciones);
+    if(p.finalCourseWorkId!==undefined&&!/^\d+$/.test(String(p.finalCourseWorkId)))throw new Error('UNIT_CLOSE_TARGET_INVALID');
     const lock=LockService.getScriptLock();
     if(!lock.tryLock(30000))throw new Error('CLOSE_BUSY: otro cierre académico está en curso; este intento no modificó notas.');
     try {
     const publicado=detectarCierreConNotasAsignadas_(p.courseId,unidad);
+    if(p.finalCourseWorkId!==undefined&&(publicado.workId!==String(p.finalCourseWorkId)||publicado.state!=='PUBLISHED'))
+      throw new Error('UNIT_CLOSE_TARGET_NOT_PUBLISHED_OR_MISMATCH');
     if(publicado.assignedGrades>0){
       // Omitir el recálculo si el docente ya asignó alguna nota final.
       // No reescribir ni el reporte ni una sola StudentSubmission.
@@ -64,12 +70,13 @@ function cerrarUnidad(params) {
     }
     const ss = SpreadsheetApp.openById(QUIZ_PIPELINE.SPREADSHEET_ID);
 
-    const promedios = calcularPromediosDirectoClassroomConCeros_(ss, p.courseId, unidad);
+    const promedios = calcularPromediosDirectoClassroomConCeros_(ss, p.courseId, unidad, opciones);
     const cierre = publicarCalificacionUnidadFinal_(
       ss,
       p.courseId,
       unidad,
-      ACADEMIC_POLICY.CLASSROOM.FINAL_GRADE_PREFIX + extraerNumeroUnidad_(unidad)
+      ACADEMIC_POLICY.CLASSROOM.FINAL_GRADE_PREFIX + extraerNumeroUnidad_(unidad),
+      {politica:promedios.politica,finalCourseWorkId:p.finalCourseWorkId}
     );
 
     return {
@@ -109,15 +116,26 @@ function detectarCierreConNotasAsignadas_(courseId,unidad) {
   return {assignedGrades:count,workId:String(work.id),state:String(work.state||'')};
 }
 
-function politicaCalificacionUnidad_(courseId) {
+function politicaCalificacionUnidad_(courseId, opciones) {
   const config=ACADEMIC_POLICY.UNIT_GRADING, overrides=config.COURSE_WEIGHTS||{};
   const key=String(courseId||'');
-  const selected=Object.prototype.hasOwnProperty.call(overrides,key)?overrides[key]:
+  let selected=Object.prototype.hasOwnProperty.call(overrides,key)?overrides[key]:
     {examWeight:config.EXAM_WEIGHT,nonExamWeight:config.NON_EXAM_WEIGHT};
+  const o=opciones||{};
+  if(o.ponderaciones!==undefined){
+    const w=o.ponderaciones;
+    if(!w||typeof w.examen!=='number'||typeof w.actividades!=='number')throw new Error('UNIT_GRADING_INVALID_WEIGHTS');
+    selected={examWeight:w.examen/100,nonExamWeight:w.actividades/100};
+  }
+  const mode=o.modoActividades===undefined?'CALCULAR':o.modoActividades;
+  if(!['CALCULAR','COMPLETO'].includes(mode))throw new Error('UNIT_GRADING_INVALID_ACTIVITY_MODE');
+  if(o.examCourseWorkId!==undefined&&!/^\d+$/.test(String(o.examCourseWorkId)))throw new Error('UNIT_GRADING_INVALID_EXAM_ID');
   const a=selected.examWeight,b=selected.nonExamWeight;
   if(!Number.isFinite(a)||!Number.isFinite(b)||a<0||b<0||a>1||b>1||Math.abs(a+b-1)>0.000001)
     throw new Error('UNIT_GRADING_INVALID_WEIGHTS');
-  return Object.freeze({examWeight:a,nonExamWeight:b});
+  return Object.freeze({examWeight:a,nonExamWeight:b,
+    ...(o.modoActividades===undefined?{}:{modoActividades:mode}),
+    ...(o.examCourseWorkId===undefined?{}:{examCourseWorkId:String(o.examCourseWorkId)})});
 }
 
 function resolverInstrumentoPorQuizId_(ss, quizId) {
