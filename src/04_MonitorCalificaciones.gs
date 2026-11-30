@@ -278,18 +278,45 @@ function importarCalificacionesFormsActividad_(courseId, workId) {
   const links = (cw.materials || []).map(m => m.form && m.form.formUrl || m.link && m.link.url || '')
     .filter(u => /^https:\/\/docs\.google\.com\/forms\/|^https:\/\/forms\.gle\//i.test(u));
   const forms = [];
+  // Public responder identifiers are not Drive/FormApp file identifiers.
+  // Resolve only by exact published/edit URL equality, never by title.
+  const clean = u => String(u || '').split(/[?#]/)[0].replace(/\/$/, '');
+  const matchesUrl = (candidate,url) =>
+    [candidate.getPublishedUrl(), candidate.getEditUrl()].some(u => clean(u) === clean(url));
+  const unresolved = [];
   links.forEach(url => {
     let form;
     try { form = FormApp.openByUrl(url); } catch (err) {
-      if (!registeredIds.length) throw new Error('FORMS_LINK_NOT_RESOLVABLE');
-      const candidate = FormApp.openById(registeredIds[0]);
-      const clean = u => String(u).split('?')[0].replace(/\/$/, '');
-      if (![candidate.getPublishedUrl(), candidate.getEditUrl()].some(u => clean(u) === clean(url)))
-        throw new Error('FORMS_REGISTRY_LINK_MISMATCH');
-      form = candidate;
+      if (registeredIds.length) {
+        const candidate = FormApp.openById(registeredIds[0]);
+        if (!matchesUrl(candidate,url)) throw new Error('FORMS_REGISTRY_LINK_MISMATCH');
+        form = candidate;
+      } else if (/^https:\/\/docs\.google\.com\/forms\/d\/e\/[A-Za-z0-9_-]+\/viewform$/i.test(clean(url))) {
+        unresolved.push(url);
+        return;
+      } else throw new Error('FORMS_LINK_NOT_RESOLVABLE');
     }
     forms.push(form);
   });
+  if (unresolved.length) {
+    // Reuse the existing Drive authorization; never scrape respondent data or
+    // infer an editor identifier from the public ID. One inventory per import.
+    const found = new Map(unresolved.map(url => [clean(url),new Map()]));
+    const files = DriveApp.getFilesByType(MimeType.GOOGLE_FORMS);
+    while (files.hasNext()) {
+      const file = files.next();
+      let candidate;
+      try { candidate = FormApp.openById(file.getId()); } catch (err) { continue; }
+      found.forEach((matches,url) => {
+        if (matchesUrl(candidate,url)) matches.set(candidate.getId(),candidate);
+      });
+    }
+    found.forEach(matches => {
+      if (!matches.size) throw new Error('FORMS_LINK_NOT_RESOLVABLE');
+      if (matches.size !== 1) throw new Error('FORMS_LINK_AMBIGUOUS');
+      forms.push(matches.values().next().value);
+    });
+  }
   if (registeredIds.length) forms.push(FormApp.openById(registeredIds[0]));
   const ids = [...new Set(forms.map(f => f.getId()))];
   if (ids.length !== 1) throw new Error(ids.length ? 'FORMS_LINK_AMBIGUOUS' : 'FORMS_LINK_MISSING');
