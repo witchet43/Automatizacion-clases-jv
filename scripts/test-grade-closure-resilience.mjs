@@ -207,3 +207,22 @@ const {auth,...unsigned}=request;assert.equal(auth.signature,createHmac('sha256'
 assert.throws(()=>signedCtx.signedClosureRequest(config,'123',2,{ponderaciones:{examen:50,actividades:30}}),/UNIT_GRADING_INVALID_WEIGHTS/);
 assert.equal(signedCtx.signedClosureRequest(config,'123',2).params.ponderaciones,undefined);
 console.log('PASS: configurable policy is carried by the existing authenticated MCP tool and signed request.');
+
+// Course closure: three units plus a published lab, existing exact target, draft only.
+vm.runInContext(extract(mcp,'signedCourseClosureRequest'),signedCtx);
+const courseRequest=signedCtx.signedCourseClosureRequest(config,'123',[1,2,3],[25,25,25,25],{additionalCourseWorkIds:['456'],finalCourseWorkId:'789'});
+assert.equal(courseRequest.params.additionalCourseWorkIds[0],'456');assert.equal(courseRequest.params.finalCourseWorkId,'789');
+assert.throws(()=>signedCtx.signedCourseClosureRequest(config,'123',[1,2,3],[25,25,25,25],{additionalCourseWorkIds:['456']}),/COURSE_CLOSE_EXPLICIT_IDS_INVALID/);
+const courseWorks=[1,2,3].map(n=>({id:String(n),title:'Calificación Unidad '+n,state:'PUBLISHED',maxPoints:100}));
+courseWorks.push({id:'456',title:'Lab',state:'PUBLISHED',maxPoints:100},{id:'789',title:'Calificación Final',state:'PUBLISHED',maxPoints:100});
+const courseSubs={'1':[{id:'s1',userId:'a',draftGrade:80}],'2':[{id:'s2',userId:'a',draftGrade:60}],'3':[{id:'s3',userId:'a',draftGrade:40}],'456':[{id:'s4',userId:'a',assignedGrade:100}],'789':[{id:'s5',userId:'a'}]};
+let writes=0;
+const courseCtx={LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},Classroom:{Courses:{CourseWork:{list:()=>({courseWork:courseWorks}),create:()=>{throw Error('No duplicate activity');},StudentSubmissions:{list:(_c,w)=>({studentSubmissions:courseSubs[w]}),patch:(body,_c,w,_s,opts)=>{assert.equal(w,'789');assert.equal(opts.updateMask,'draftGrade');assert.deepEqual(Object.keys(body),['draftGrade']);courseSubs[w][0].draftGrade=body.draftGrade;writes++;}}}}}};
+vm.createContext(courseCtx);vm.runInContext(fs.readFileSync('src/16_CierreMateria.gs','utf8'),courseCtx);
+const closeParams={courseId:'123',unidades:[1,2,3],ponderaciones:[25,25,25,25],additionalCourseWorkIds:['456'],finalCourseWorkId:'789'};
+assert.equal(courseCtx.cerrarMateria(closeParams).verificadas,1);assert.equal(courseSubs['789'][0].draftGrade,70);assert.equal(writes,1);
+assert.equal(courseCtx.cerrarMateria(closeParams).actualizadas,0);
+assert.throws(()=>courseCtx.cerrarMateria({...closeParams,finalCourseWorkId:'999'}),/COURSE_FINAL_TARGET_INVALID/);
+assert.throws(()=>courseCtx.cerrarMateria({...closeParams,additionalCourseWorkIds:['1']}),/COURSE_EXTRA_SOURCE_INVALID/);
+courseSubs['789'][0].assignedGrade=75;assert.equal(courseCtx.cerrarMateria(closeParams).noWrites,true);assert.equal(writes,1);
+console.log('PASS: explicit lab source, exact published course target, independent readback and no assigned grades.');

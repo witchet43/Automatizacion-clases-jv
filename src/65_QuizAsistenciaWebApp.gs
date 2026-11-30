@@ -366,7 +366,7 @@ function ejecutarUaqExecutorWeb_(p){
        String(p.title||'')!=='Calificación Final del Curso'||
        String(source.modo||'')!=='PUBLISHED_COURSEWORK_DRAFT_GRADE_ONLY')
       throw new Error('COURSE_CLOSE_TITLE_OR_MODE_INVALID');
-    result=cerrarMateria({courseId:String(course.id),unidades:unidades,ponderaciones:ponderaciones});
+    result=cerrarMateria({courseId:String(course.id),unidades:unidades,ponderaciones:ponderaciones,additionalCourseWorkIds:source.additionalCourseWorkIds,finalCourseWorkId:source.finalCourseWorkId});
   }else if(operation==='cerrarUnidad'){
     const unidad=validarCierreUnidadWeb_(p,source);
     result=cerrarUnidad({courseId:String(course.id),unidad:unidad,

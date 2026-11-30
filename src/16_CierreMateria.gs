@@ -10,8 +10,15 @@ function cerrarMateria(params) {
   const units=Array.isArray(p.unidades)?p.unidades.map(Number):[];
   if(!units.length||units.some(function(n){return !Number.isSafeInteger(n)||n<1||n>50;})||
       new Set(units).size!==units.length)throw new Error('COURSE_UNITS_REQUIRED_UNIQUE');
-  const weights=Array.isArray(p.ponderaciones)?p.ponderaciones.map(Number):units.map(function(){return 100/units.length;});
-  if(weights.length!==units.length||weights.some(function(n){return !Number.isFinite(n)||n<0;})||
+  const extra=p.additionalCourseWorkIds===undefined?[]:p.additionalCourseWorkIds;
+  const finalId=p.finalCourseWorkId===undefined?'':String(p.finalCourseWorkId);
+  if(!Array.isArray(extra)||extra.some(function(id){return typeof id!=='string'||!/^\d+$/.test(id);})||
+     new Set(extra).size!==extra.length||(p.finalCourseWorkId!==undefined&&!/^\d+$/.test(finalId))||
+     (extra.length&&!finalId)||extra.indexOf(finalId)>=0)
+    throw new Error('COURSE_CLOSE_EXPLICIT_IDS_INVALID');
+  const totalSources=units.length+extra.length;
+  const weights=Array.isArray(p.ponderaciones)?p.ponderaciones.map(Number):Array(totalSources).fill(100/totalSources);
+  if(weights.length!==totalSources||weights.some(function(n){return !Number.isFinite(n)||n<0;})||
       Math.abs(weights.reduce(function(a,b){return a+b;},0)-100)>0.000001)
     throw new Error('COURSE_WEIGHTS_MUST_TOTAL_100');
   const lock=LockService.getScriptLock();
@@ -31,10 +38,22 @@ function cerrarMateria(params) {
         throw new Error('COURSE_UNIT_MISSING_OR_DUPLICATED: '+n);
       return matches[0];
     });
+    extra.forEach(function(id){
+      const matches=workList.filter(function(w){return String(w.id)===id&&w.state==='PUBLISHED';});
+      if(matches.length!==1||source.some(function(w){return String(w.id)===id;})||
+         /^Calificación (Unidad|Final)/i.test(String(matches[0].title||'')))
+        throw new Error('COURSE_EXTRA_SOURCE_INVALID');
+      source.push(matches[0]);
+    });
+    if(source.some(function(w){return Number(w.maxPoints)!==100||String(w.id)===finalId;}))
+      throw new Error('COURSE_SOURCE_SCALE_OR_TARGET_INVALID');
     const finalTitle='Calificación Final del Curso';
-    const existing=workList.filter(function(w){return w.title===finalTitle;});
+    const existing=workList.filter(function(w){return finalId?String(w.id)===finalId:w.title===finalTitle;});
     if(existing.length>1)throw new Error('COURSE_FINAL_DUPLICATED');
     const finalWork=existing[0]||null;
+    if(finalId&&(!finalWork||!['Calificación Final',finalTitle].includes(finalWork.title)||
+       Number(finalWork.maxPoints)!==100||workList.filter(function(w){return w.title===finalWork.title;}).length!==1))
+      throw new Error('COURSE_FINAL_TARGET_INVALID');
     if(finalWork&&finalWork.state!=='PUBLISHED')throw new Error('COURSE_FINAL_NOT_PUBLISHED');
     function submissions(workId){
       const arr=[];let token;
@@ -91,8 +110,13 @@ function cerrarMateria(params) {
         {draftGrade:expected},courseId,String(target.id),String(x.id),{updateMask:'draftGrade'});
       updated++;
     });
+    const after=submissions(String(target.id));
+    if(after.length!==ids.length||new Set(after.map(function(x){return String(x.userId);})).size!==ids.length||
+       after.some(function(x){return x.draftGrade!==gradeMap[String(x.userId)]||
+         (x.assignedGrade!==undefined&&x.assignedGrade!==null);}))
+      throw new Error('COURSE_CLOSE_VERIFY_PENDING');
     return {ok:true,operacion:'CERRAR_MATERIA',courseId:courseId,courseWorkId:String(target.id),
-      estado:'PUBLISHED',estadoCalificacion:'DRAFT_ONLY',alumnos:ids.length,actualizadas:updated,
-      unidades:units,ponderaciones:weights};
+      estado:'PUBLISHED',estadoCalificacion:'DRAFT_ONLY',alumnos:ids.length,actualizadas:updated,verificadas:after.length,
+      unidades:units,ponderaciones:weights,additionalCourseWorkIds:extra};
   }finally{lock.releaseLock();}
 }
