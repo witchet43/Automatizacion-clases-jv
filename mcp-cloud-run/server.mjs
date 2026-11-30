@@ -202,12 +202,18 @@ export function signedSubmissionRequest(config, action, courseId, courseWorkId, 
   return {...unsigned,auth:{timestamp,nonce,signature}};
 }
 
-export function signedCourseClosureRequest(config,courseId,unidades,ponderaciones){
+export function signedCourseClosureRequest(config,courseId,unidades,ponderaciones,options={}){
   const id=String(courseId);
   if(!config.courseIds.has(id))throw Error('COURSE_NOT_REGISTERED');
   if(!Array.isArray(unidades)||!unidades.length||unidades.some(n=>!Number.isSafeInteger(n)||n<1||n>50)||
      new Set(unidades).size!==unidades.length)throw Error('UNITS_INVALID');
-  if(ponderaciones!==undefined&&(!Array.isArray(ponderaciones)||ponderaciones.length!==unidades.length||
+  const {additionalCourseWorkIds,finalCourseWorkId}=options;
+  const extra=additionalCourseWorkIds===undefined?[]:additionalCourseWorkIds;
+  if(!Array.isArray(extra)||extra.some(x=>typeof x!=='string'||!/^\d+$/.test(x))||
+     new Set(extra).size!==extra.length||(finalCourseWorkId!==undefined&&!/^\d+$/.test(finalCourseWorkId))||
+     (extra.length&&!finalCourseWorkId)||extra.includes(finalCourseWorkId))
+    throw Error('COURSE_CLOSE_EXPLICIT_IDS_INVALID');
+  if(ponderaciones!==undefined&&(!Array.isArray(ponderaciones)||ponderaciones.length!==unidades.length+extra.length||
     ponderaciones.some(x=>typeof x!=='number'||!Number.isFinite(x)||x<0)||
     Math.abs(ponderaciones.reduce((a,b)=>a+b,0)-100)>1e-6))
     throw Error('COURSE_WEIGHTS_INVALID');
@@ -216,7 +222,9 @@ export function signedCourseClosureRequest(config,courseId,unidades,ponderacione
   const unsigned={
     action:'uaqExecutor',operation:'cerrarMateria',courseId:id,title,requestId,
     params:{titulo:title,title,modo:GRADE_MODE,unidades,
-      ...(ponderaciones===undefined?{}:{ponderaciones})},
+      ...(ponderaciones===undefined?{}:{ponderaciones}),
+      ...(additionalCourseWorkIds===undefined?{}:{additionalCourseWorkIds}),
+      ...(finalCourseWorkId===undefined?{}:{finalCourseWorkId})},
     operationalContext:config.operationalContext
   };
   const timestamp=Date.now(),nonce=randomBytes(24).toString('base64url');
@@ -821,20 +829,22 @@ function buildServer(config,identity,fetcher){
   });
   server.registerTool('cerrar_materia',{
     title:'Cerrar materia: promedio de unidades en borrador',
-    description:'Calcula en Apps Script el promedio de todas las unidades requeridas. Pesos iguales por defecto; diferentes únicamente si se proporcionan explícitamente. Nunca publica notas individuales.',
+    description:'Calcula el promedio final de unidades y componentes adicionales publicados por ID. Pesos iguales por defecto; ponderaciones explícitas corresponden a unidades seguidas de componentes adicionales. Para componentes adicionales exige finalCourseWorkId publicado existente. Guarda solo draftGrade.',
     inputSchema:{
       courseId:z.string().regex(/^\d+$/),
       unidades:z.array(z.number().int().min(1).max(50)).min(1),
       ponderaciones:z.array(z.number().min(0).max(100)).optional(),
+      additionalCourseWorkIds:z.array(z.string().regex(/^\d+$/)).optional(),
+      finalCourseWorkId:z.string().regex(/^\d+$/).optional(),
       confirmar:z.literal(true)
     },
     ...gradeSecurity,annotations:{readOnlyHint:false,destructiveHint:false}
-  },async({courseId,unidades,ponderaciones,confirmar})=>{
+  },async({courseId,unidades,ponderaciones,additionalCourseWorkIds,finalCourseWorkId,confirmar})=>{
     try{
       if(config.authMode!=='oauth'||!identity.scopes.has(SCOPES.grade)||confirmar!==true)
         throw Error('WRITE_AUTH_REQUIRED');
       const result=await callWebApp(config,
-        signedCourseClosureRequest(config,courseId,unidades,ponderaciones),fetcher);
+        signedCourseClosureRequest(config,courseId,unidades,ponderaciones,{additionalCourseWorkIds,finalCourseWorkId}),fetcher);
       if(result.modo==='OMITIDO_POR_NOTAS_ASIGNADAS')
         return toolOk({ok:true,operation:'cerrarMateria',mode:'SKIPPED_ASSIGNED',courseId,
           courseWorkId:result.finalCourseWorkId||'',noWrites:true});
@@ -842,7 +852,7 @@ function buildServer(config,identity,fetcher){
         !result.courseWorkId)throw Error('COURSE_CLOSE_POSTFLIGHT_MISMATCH');
       return toolOk({ok:true,operation:'cerrarMateria',courseId,
         courseWorkId:result.courseWorkId,courseWorkState:'PUBLISHED',
-        studentGradeState:'DRAFT_ONLY',students:result.alumnos,updated:result.actualizadas});
+        studentGradeState:'DRAFT_ONLY',students:result.alumnos,updated:result.actualizadas,verified:result.verificadas});
     }catch(e){return toolFail(e);}
   });
   server.registerTool('cerrar_unidad',{

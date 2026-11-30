@@ -1,0 +1,13 @@
+{
+  "mode": "PLATFORM_CHANGE",
+  "authorized": true,
+  "requestedByUser": true,
+  "authorizationText": "promedio de las unidades 1, 2 y 3 más el laboratorio en Calificación Final publicada",
+  "reason": "Extend canonical course closure to explicitly selected published lab and existing published final target without alternate writer",
+  "allowedChangedPaths": [
+    "src/16_CierreMateria.gs",
+    "src/65_QuizAsistenciaWebApp.gs",
+    "mcp-cloud-run/server.mjs",
+    "scripts/test-grade-closure-resilience.mjs"
+  ]
+}
