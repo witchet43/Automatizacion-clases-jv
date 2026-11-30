@@ -62,7 +62,8 @@ function procesarSolicitudPublicarCalificacionUnidad_() {
   }
 }
 
-function publicarCalificacionUnidadFinal_(ss, courseId, unidad, titulo) {
+function publicarCalificacionUnidadFinal_(ss, courseId, unidad, titulo, opciones) {
+  const opts=opciones||{};
   const report = ss.getSheetByName(UNIT_GRADE_PUBLISH.REPORT_SHEET);
   if (!report) throw new Error('No existe el reporte ' + UNIT_GRADE_PUBLISH.REPORT_SHEET + '.');
 
@@ -83,6 +84,8 @@ function publicarCalificacionUnidadFinal_(ss, courseId, unidad, titulo) {
   const matches = allWork.filter(w => String(w.title || '').trim() === canonicalTitle);
   if (matches.length > 1) throw new Error('Existen múltiples CourseWork con título ' + canonicalTitle + '. Resolver duplicado antes de cerrar.');
   let work = matches[0] || null;
+  if(opts.finalCourseWorkId!==undefined&&(!work||String(work.id)!==String(opts.finalCourseWorkId)||String(work.state)!=='PUBLISHED'||String(work.topicId||'')!==String(topicId)||Number(work.maxPoints)!==100))
+    throw new Error('UNIT_CLOSE_TARGET_NOT_PUBLISHED_OR_MISMATCH');
 
   if (work) {
     if (!work.associatedWithDeveloper) {
@@ -104,7 +107,7 @@ function publicarCalificacionUnidadFinal_(ss, courseId, unidad, titulo) {
     work = Classroom.Courses.CourseWork.create({
       title: canonicalTitle,
       description:
-        'Calificación final de ' + unidad + '. Cálculo: Examen 70% + promedio de tareas, actividades, quizzes y prácticas 30%. La nota queda en borrador para revisión docente.',
+        'Calificación final de ' + unidad + '. Cálculo: Examen '+(opts.politica?opts.politica.examWeight*100:70)+'% + actividades '+(opts.politica?opts.politica.nonExamWeight*100:30)+'% ('+(opts.politica&&opts.politica.modoActividades==='COMPLETO'?'aporte completo':'promedio de trabajos')+'). La nota queda en borrador para revisión docente.',
       workType: 'ASSIGNMENT',
       state: 'PUBLISHED',
       maxPoints: 100,

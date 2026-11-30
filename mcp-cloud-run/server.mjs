@@ -89,18 +89,31 @@ export function loadConfig(env=process.env,contextPath=join(dirname(fileURLToPat
   };
 }
 
-export function signedClosureRequest(config,courseId,unidad){
+export function signedClosureRequest(config,courseId,unidad,options={}){
   const id=String(courseId);
   if(!config.courseIds.has(id))throw Error('COURSE_NOT_REGISTERED');
   if(!Number.isSafeInteger(unidad)||unidad<1||unidad>50)
     throw Error('UNIT_NUMBER_INVALID');
+  const {ponderaciones,modoActividades,examCourseWorkId,finalCourseWorkId}=options;
+  if(ponderaciones!==undefined){
+    const w=ponderaciones;
+    if(!w||![w.examen,w.actividades].every(x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100)||Math.abs(w.examen+w.actividades-100)>1e-6)
+      throw Error('UNIT_GRADING_INVALID_WEIGHTS');
+  }
+  if(modoActividades!==undefined&&!['CALCULAR','COMPLETO'].includes(modoActividades))
+    throw Error('UNIT_GRADING_INVALID_ACTIVITY_MODE');
+  for(const id of [examCourseWorkId,finalCourseWorkId])if(id!==undefined&&!/^\d+$/.test(id))throw Error('UNIT_CLOSURE_ID_INVALID');
   const title='Calificación Unidad '+unidad;
   const requestId='grade_'+id+'_'+unidad+'_'+randomBytes(12).toString('hex');
   if(!UUIDISH.test(requestId))throw Error('MCP_REQUEST_ID_INVALID');
   const unsigned={
     action:'uaqExecutor',operation:'cerrarUnidad',courseId:id,
     title,requestId,
-    params:{titulo:title,title,unidad:'Unidad '+unidad,modo:GRADE_MODE},
+    params:{titulo:title,title,unidad:'Unidad '+unidad,modo:GRADE_MODE,
+      ...(ponderaciones===undefined?{}:{ponderaciones:{examen:ponderaciones.examen,actividades:ponderaciones.actividades}}),
+      ...(modoActividades===undefined?{}:{modoActividades}),
+      ...(examCourseWorkId===undefined?{}:{examCourseWorkId}),
+      ...(finalCourseWorkId===undefined?{}:{finalCourseWorkId})},
     operationalContext:config.operationalContext
   };
   const timestamp=Date.now();
@@ -834,20 +847,24 @@ function buildServer(config,identity,fetcher){
   });
   server.registerTool('cerrar_unidad',{
     title:'Calificación Unidad N (actividad publicada, notas en borrador)',
-    description:'Recalcula la unidad exacta con 70% examen y 30% trabajos publicados. Crea o reutiliza una actividad Classroom PUBLISHED llamada Calificación Unidad N, guardando únicamente draftGrade. No publica assignedGrade ni devuelve entregas. El cierre requiere OAuth, confirmación explícita y firma HMAC hacia la WebApp.',
+    description:'Recalcula la unidad exacta con ponderaciones explícitas examen/actividades de 0 a 100 que suman 100; si se omiten usa política vigente. CALCULAR aplica revisión habitual, COMPLETO concede todos los puntos de actividades sin revisar entregas. Permite seleccionar examen oficial y actividad final PUBLISHED existente por ID. Guarda exclusivamente draftGrade y requiere OAuth, confirmación explícita y HMAC.',
     inputSchema:{
       courseId:z.string().regex(/^\d+$/),
       unidad:z.number().int().min(1).max(50),
+      ponderaciones:z.object({examen:z.number().min(0).max(100),actividades:z.number().min(0).max(100)}).optional(),
+      modoActividades:z.enum(['CALCULAR','COMPLETO']).optional(),
+      examCourseWorkId:z.string().regex(/^\d+$/).optional(),
+      finalCourseWorkId:z.string().regex(/^\d+$/).optional(),
       confirmar:z.boolean().optional()
     },
     ...gradeSecurity,
     annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:true}
-  },async({courseId,unidad,confirmar})=>{
+  },async({courseId,unidad,ponderaciones,modoActividades,examCourseWorkId,finalCourseWorkId,confirmar})=>{
     if(config.authMode!=='oauth')return toolFail(Error('WRITE_AUTH_REQUIRED'));
     if(!identity.scopes.has(SCOPES.grade)||confirmar!==true)
       return toolFail(Error('INSUFFICIENT_SCOPE_OR_CONFIRMATION'));
     try{
-      const result=await callWebApp(config,signedClosureRequest(config,courseId,unidad),fetcher);
+      const result=await callWebApp(config,signedClosureRequest(config,courseId,unidad,{ponderaciones,modoActividades,examCourseWorkId,finalCourseWorkId}),fetcher);
       const closure=result.cierre||{};
       if(result.modo==='OMITIDO_POR_NOTAS_ASIGNADAS')
         return toolOk({ok:true,operation:'cerrarUnidad',mode:'SKIPPED_MANUAL_ASSIGNED_GRADES',
@@ -860,6 +877,7 @@ function buildServer(config,identity,fetcher){
         url:closure.alternateLink||'',courseWorkState:'PUBLISHED',
         studentGradeState:'DRAFT_ONLY',students:closure.alumnosReporte,
         gradesChanged:closure.actualizadas,unchanged:closure.sinCambios,
+        verified:closure.verificadas,policy:result.promedios?.politica,
         noAssignedGradesPublished:true});
     }catch(e){return toolFail(e);}
   });

@@ -162,3 +162,48 @@ vm.createContext(reportCtx);vm.runInContext(extract(reportSource,'escribirReport
 vm.runInContext('escribirReportePromedios_(ss,"871158466533","Unidad 2",[newRow],{examWeight:0.5,nonExamWeight:0.5})',reportCtx);
 assert.equal(saved[1][10],86);assert.equal(saved[1][14],70);assert.equal(saved[1][15],30);assert.equal(saved[2][10],90);assert.equal(saved[2][14],50);assert.equal(saved[2][15],50);
 console.log('PASS: course weights, default isolation, invalid configuration, historical audit weights.');
+
+ // Explicit per-call weights override course defaults, without persisting overrides.
+for(const [examen,actividades] of [[70,30],[50,50],[60,40],[0,100],[100,0],[62.5,37.5]]){
+ const p=weightsCtx.politicaCalificacionUnidad_('871158466533',{ponderaciones:{examen,actividades},modoActividades:'COMPLETO',examCourseWorkId:'878569197406'});
+ assert.equal(p.examWeight,examen/100);assert.equal(p.nonExamWeight,actividades/100);
+ assert.equal(p.modoActividades,'COMPLETO');assert.equal(p.examCourseWorkId,'878569197406');
+}
+assert.equal(weightsCtx.politicaCalificacionUnidad_('871158466533').examWeight,0.5);
+for(const ponderaciones of [{examen:50,actividades:30},{examen:-1,actividades:101},{examen:'70',actividades:30},{examen:70},null]){
+ assert.throws(()=>weightsCtx.politicaCalificacionUnidad_('course',{ponderaciones}),/UNIT_GRADING_INVALID_WEIGHTS/);
+}
+assert.throws(()=>weightsCtx.politicaCalificacionUnidad_('course',{modoActividades:'INVALID'}),/UNIT_GRADING_INVALID_ACTIVITY_MODE/);
+assert.throws(()=>weightsCtx.politicaCalificacionUnidad_('course',{examCourseWorkId:'invalid'}),/UNIT_GRADING_INVALID_EXAM_ID/);
+algCtx.ACADEMIC_POLICY.UNIT_GRADING.EXAM_WEIGHT=0.7;
+algCtx.ACADEMIC_POLICY.UNIT_GRADING.NON_EXAM_WEIGHT=0.3;
+vm.runInContext(extract(facade,'politicaCalificacionUnidad_'),algCtx);
+let examReads=0;
+algCtx.entregasPorAlumnoPromedio_=(_course,id)=>{
+ assert.equal(id,'878569197406','COMPLETO must never read tasks or another exam');
+ examReads++;return gradesFor[id];
+};
+algCtx.escribirCalificacionDraft_=()=>{throw Error('COMPLETO must never alter source grades');};
+for(const [examen,actividades,expected] of [[70,30,86],[50,50,90],[60,40,88],[100,0,80],[0,100,100]]){
+ const r=algCtx.calcularPromediosDirectoClassroomConCeros_(algSs,'871156334717','Unidad 1',{ponderaciones:{examen,actividades},modoActividades:'COMPLETO',examCourseWorkId:'878569197406'});
+ assert.equal(algCtx.captured[0][10],expected);assert.equal(r.deliveryAudit.written,0);
+ assert.equal(r.deliveryAudit.skipped,true);
+}
+assert.equal(examReads,4);
+gradesFor['878569197406']={};
+const missing=algCtx.calcularPromediosDirectoClassroomConCeros_(algSs,'871156334717','Unidad 1',{ponderaciones:{examen:70,actividades:30},modoActividades:'COMPLETO',examCourseWorkId:'878569197406'});
+assert.equal(algCtx.captured[0][10],30);assert.equal(missing.faltantesComoCero,1);
+console.log('PASS: explicit unit-level weights, 70/30 and 50/50, 0/100 extremes, no non-exam reads/writes, missing exam as zero, official exam identity and preserved defaults.');
+// The same signed MCP closure transports only policy and IDs, not student grades.
+const mcp=fs.readFileSync('mcp-cloud-run/server.mjs','utf8');
+const {createHmac,randomBytes}=await import('node:crypto');
+const signedCtx={createHmac,randomBytes,UUIDISH:/^[a-zA-Z0-9_-]{12,96}$/,GRADE_MODE:'PUBLISHED_COURSEWORK_DRAFT_GRADE_ONLY'};
+vm.createContext(signedCtx);
+vm.runInContext(extract(mcp,'signedClosureRequest'),signedCtx);
+const config={courseIds:new Set(['123']),operationalContext:{},hmac:'test'};
+const request=signedCtx.signedClosureRequest(config,'123',2,{ponderaciones:{examen:50,actividades:50},modoActividades:'COMPLETO',examCourseWorkId:'456',finalCourseWorkId:'789'});
+assert.equal(request.params.ponderaciones.examen,50);assert.equal(request.params.ponderaciones.actividades,50);assert.equal(request.params.modoActividades,'COMPLETO');assert.equal(request.params.examCourseWorkId,'456');assert.equal(request.params.finalCourseWorkId,'789');
+const {auth,...unsigned}=request;assert.equal(auth.signature,createHmac('sha256',config.hmac).update(JSON.stringify(unsigned)).digest('hex'));
+assert.throws(()=>signedCtx.signedClosureRequest(config,'123',2,{ponderaciones:{examen:50,actividades:30}}),/UNIT_GRADING_INVALID_WEIGHTS/);
+assert.equal(signedCtx.signedClosureRequest(config,'123',2).params.ponderaciones,undefined);
+console.log('PASS: configurable policy is carried by the existing authenticated MCP tool and signed request.');
