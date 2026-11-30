@@ -372,7 +372,8 @@ function ejecutarUaqExecutorWeb_(p){
     result=cerrarUnidad({courseId:String(course.id),unidad:unidad});
   }else{
     const payload=normalizarPayloadAcademicoWeb_(course,{params:source});
-    if(operation==='actividad')result=crearActividad(payload);
+    if(operation==='actividad')result=payload.modo==='ACTIVIDAD_SIMPLE'
+      ?crearActividadSimpleWeb_(course,payload):crearActividad(payload);
     if(operation==='tarea')result=crearTarea(payload);
     if(operation==='practica')result=crearPractica(payload);
     if(operation==='quiz')result=crearQuiz(payload);
@@ -386,6 +387,66 @@ function ejecutarUaqExecutorWeb_(p){
     alternativeRouteUsed:false,
     gatewayPostflight:'ENTRYPOINT_RESULT'
   },result&&typeof result==='object'?result:{result:result});
+}
+
+
+/** Explicit, authenticated simple assignment mode. No planning or new Forms/Docs.
+ * Only called from the signed UAQ executor with a registered course.
+ */
+function crearActividadSimpleWeb_(course,source){
+  const p=source||{};
+  const title=String(p.titulo||p.title||'').trim();
+  const courseId=String(course.id);
+  if(!title||title.length>250)throw new Error('SIMPLE_ACTIVITY_TITLE_INVALID');
+  if(p.state!==undefined&&p.state!=='DRAFT')throw new Error('SIMPLE_ACTIVITY_DRAFT_ONLY');
+  if(p.resourceState!==undefined&&p.resourceState!=='DRAFT')throw new Error('SIMPLE_ACTIVITY_DRAFT_ONLY');
+  const description=String(p.descripcion||p.description||'');
+  const rawPoints=p.maxPoints===undefined?p.puntos:p.maxPoints;
+  const points=rawPoints===undefined?100:Number(rawPoints);
+  if(!Number.isFinite(points)||points<0)throw new Error('SIMPLE_ACTIVITY_POINTS_INVALID');
+  const topicId=String(p.topicId||'').trim();
+  if(topicId&&!/^\d+$/.test(topicId))throw new Error('SIMPLE_ACTIVITY_TOPIC_INVALID');
+  const links=p.links===undefined?[]:p.links;
+  if(!Array.isArray(links)||links.length>20)throw new Error('SIMPLE_ACTIVITY_LINKS_INVALID');
+  const materials=links.map(function(link){
+    const url=String(link&&link.url||'').trim();
+    if(!/^https:\/\/[^\s]+$/i.test(url))throw new Error('SIMPLE_ACTIVITY_LINK_INVALID');
+    return {link:{url:url,title:String(link.title||url)}};
+  });
+  const expected=materials.map(claveMaterialDirecto_).sort();
+  if(new Set(expected).size!==expected.length)throw new Error('SIMPLE_ACTIVITY_DUPLICATE_LINK');
+  const body={title:title,description:description,workType:'ASSIGNMENT',state:'DRAFT',maxPoints:points};
+  if(topicId)body.topicId=topicId;
+  if(materials.length)body.materials=materials;
+  if(p.dueDate||p.dueTime||p.fechaLimite||p.horaLimite)throw new Error('SIMPLE_ACTIVITY_NO_DUE_SUPPORTED');
+  validarContratoCreacionDirecta_();
+  const lock=LockService.getScriptLock();
+  if(!lock.tryLock(30000))throw new Error('IDEMPOTENCY_LOCK_BUSY');
+  try{
+    let token,matches=[];
+    do{
+      const page=listarCourseWorkPaginaConReintento_(courseId,{pageSize:100,pageToken:token,courseWorkStates:['DRAFT','PUBLISHED']});
+      (page.courseWork||[]).forEach(function(w){
+        if(String(w.title||'').trim()===title&&String(w.topicId||'')===topicId)matches.push(w);
+      });
+      token=page.nextPageToken;
+    }while(token);
+    if(matches.length>1)throw new Error('SIMPLE_ACTIVITY_DUPLICATE_CONFLICT');
+    if(matches.length&&matches[0].state!=='DRAFT')throw new Error('SIMPLE_ACTIVITY_PUBLISHED_CONFLICT');
+    const reused=matches.length===1;
+    const work=reused?matches[0]:Classroom.Courses.CourseWork.create(body,courseId);
+    const verified=verificarCourseWorkDraftDirecto_(courseId,work.id);
+    const actual=(verified.materials||[]).map(claveMaterialDirecto_).sort();
+    if(String(verified.title)!==title||String(verified.topicId||'')!==topicId||
+       String(verified.description||'')!==description||Number(verified.maxPoints||0)!==points||
+       verified.workType!=='ASSIGNMENT'||verified.dueDate||verified.dueTime||
+       JSON.stringify(actual)!==JSON.stringify(expected))
+      throw new Error('SIMPLE_ACTIVITY_READBACK_MISMATCH');
+    registrarAuditoriaCourseWorkDirecto_({courseId:courseId,titulo:title,descripcion:description,tipo:'ACTIVIDAD_SIMPLE'},verified,'',reused?'REUTILIZADO':'CREADO');
+    return {workId:String(verified.id),courseId:courseId,title:title,state:'DRAFT',estado:'DRAFT',
+      classroomUrl:verified.alternateLink||'',reutilizado:reused,postflightVerified:true,
+      materialsVerified:true,materialCount:actual.length,maxPoints:points};
+  }finally{lock.releaseLock();}
 }
 
 function validarContratoOperacionWeb_(action){
