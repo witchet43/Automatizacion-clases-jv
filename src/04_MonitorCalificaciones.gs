@@ -302,15 +302,48 @@ function importarCalificacionesFormsActividad_(courseId, workId) {
     // Reuse the existing Drive authorization; never scrape respondent data or
     // infer an editor identifier from the public ID. One inventory per import.
     const found = new Map(unresolved.map(url => [clean(url),new Map()]));
-    const files = DriveApp.getFilesByType(MimeType.GOOGLE_FORMS);
-    while (files.hasNext()) {
-      const file = files.next();
-      let candidate;
-      try { candidate = FormApp.openById(file.getId()); } catch (err) { continue; }
-      found.forEach((matches,url) => {
-        if (matchesUrl(candidate,url)) matches.set(candidate.getId(),candidate);
+    // Advanced Drive v3 supports the existing drive.metadata.readonly scope.
+    // Use only IDs and pagination; FormApp retains the existing Forms scope.
+    let pageToken;
+    const visitedTokens = new Set();
+    const visitedIds = new Set();
+    let inaccessible = 0;
+    do {
+      const options = {
+        q: "mimeType = 'application/vnd.google-apps.form' and trashed = false",
+        fields: 'nextPageToken,incompleteSearch,files(id)',
+        pageSize: 100,
+        corpora: 'user',
+        includeItemsFromAllDrives: true,
+        supportsAllDrives: true
+      };
+      if (pageToken) options.pageToken = pageToken;
+      let page;
+      try { page = Drive.Files.list(options); }
+      catch (err) {
+        const msg = String(err && err.message || err);
+        if (/permission|scope|authoriz|forbidden|403/i.test(msg))
+          throw new Error('FORMS_DRIVE_METADATA_AUTH_FAILED');
+        throw new Error('FORMS_DRIVE_METADATA_LIST_FAILED');
+      }
+      if (!page || page.incompleteSearch)
+        throw new Error('FORMS_DRIVE_METADATA_INCOMPLETE');
+      (page.files || []).forEach(file => {
+        if (!file.id || visitedIds.has(file.id)) return;
+        visitedIds.add(file.id);
+        let candidate;
+        try {
+          candidate = FormApp.openById(file.id);
+          found.forEach((matches,url) => {
+            if (matchesUrl(candidate,url)) matches.set(candidate.getId(),candidate);
+          });
+        } catch (err) { inaccessible++; }
       });
-    }
+      pageToken = page.nextPageToken;
+      if (pageToken && visitedTokens.has(pageToken))
+        throw new Error('FORMS_DRIVE_METADATA_PAGINATION_INVALID');
+      if (pageToken) visitedTokens.add(pageToken);
+    } while (pageToken);
     found.forEach(matches => {
       if (!matches.size) throw new Error('FORMS_LINK_NOT_RESOLVABLE');
       if (matches.size !== 1) throw new Error('FORMS_LINK_AMBIGUOUS');
