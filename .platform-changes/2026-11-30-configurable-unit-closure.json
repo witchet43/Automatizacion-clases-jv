@@ -1,0 +1,15 @@
+{
+  "mode": "PLATFORM_CHANGE",
+  "authorized": true,
+  "requestedByUser": true,
+  "authorizationText": "Si ya existe esa función, la debemos parametrizar para que nosotros indiquemos la ponderación para el cierre de cada unidad",
+  "reason": "Parameterize the existing signed unit closure engine and MCP contract; configurable percentage weights, full activity contribution without source review, exact official exam and published target IDs; no alternate grade writer or new infrastructure.",
+  "allowedChangedPaths": [
+    "src/15_OperacionesAcademicas.gs",
+    "src/13_RecalculoFinalCeros.gs",
+    "src/65_QuizAsistenciaWebApp.gs",
+    "src/10_PublicarCalificacionUnidad.gs",
+    "mcp-cloud-run/server.mjs",
+    "scripts/test-grade-closure-resilience.mjs"
+  ]
+}
