@@ -226,3 +226,41 @@ assert.throws(()=>courseCtx.cerrarMateria({...closeParams,finalCourseWorkId:'999
 assert.throws(()=>courseCtx.cerrarMateria({...closeParams,additionalCourseWorkIds:['1']}),/COURSE_EXTRA_SOURCE_INVALID/);
 courseSubs['789'][0].assignedGrade=75;assert.equal(courseCtx.cerrarMateria(closeParams).noWrites,true);assert.equal(writes,1);
 console.log('PASS: explicit lab source, exact published course target, independent readback and no assigned grades.');
+
+
+const directSource=fs.readFileSync('src/18_PoliticaCalificacionesDraft.gs','utf8');
+const directSubs={'123':{id:'a',userId:'123',draftGrade:10},'456':{id:'b',userId:'456',draftGrade:20}};
+let directWrites=0;
+const directCtx={Utilities:{sleep(){}},entregasPorAlumnoPublicacion_:()=>directSubs,
+  ACADEMIC_POLICY:base.ACADEMIC_POLICY,
+  Classroom:{Courses:{CourseWork:{
+    get:()=>({state:'PUBLISHED',maxPoints:100,title:'Calificación Unidad 2'}),
+    StudentSubmissions:{get:(_c,_w,id)=>Object.values(directSubs).find(s=>s.id===id),
+      patch:(body,_c,_w,id,opts)=>{assert.equal(opts.updateMask,'draftGrade');assert.deepEqual(Object.keys(body),['draftGrade']);Object.values(directSubs).find(s=>s.id===id).draftGrade=body.draftGrade;directWrites++;}
+    }
+  }}}
+};
+vm.createContext(directCtx);
+for(const name of ['escribirCalificacionDraft_','verificarCalificacionDraft_','registrarCalificacionesCalculadasDraft_'])vm.runInContext(extract(directSource,name),directCtx);
+const direct=rows=>{directCtx.rows=rows;return vm.runInContext('registrarCalificacionesCalculadasDraft_("123","456",{confirmar:true,calificaciones:rows})',directCtx);};
+const directRows=[{userId:'123',grade:69.5},{userId:'456',grade:0}];
+assert.throws(()=>direct(directRows.slice(0,1)),/ROSTER_MISMATCH/);
+assert.equal(directWrites,0);
+assert.throws(()=>direct([directRows[0],directRows[0]]),/ROW_INVALID/);
+assert.equal(directWrites,0);
+assert.equal(direct(directRows).verificadas,2);
+assert.equal(directSubs['123'].draftGrade,70);
+assert.equal(directSubs['456'].draftGrade,0);
+assert.equal(directWrites,2);
+assert.equal(direct(directRows).actualizadas,0);
+directSubs['456'].assignedGrade=100;
+assert.throws(()=>direct(directRows),/PUBLISHED/);
+assert.equal(directWrites,2);
+assert.equal(directSubs['456'].assignedGrade,100);
+const directServer=fs.readFileSync('mcp-cloud-run/server.mjs','utf8');
+assert.match(directServer,/server\.registerTool\('registrar_calificaciones_draft'/);
+assert.match(directServer,/const protectedWrite=.*'registrar_calificaciones_draft'/);
+assert.match(directServer,/const scope=.*'registrar_calificaciones_draft'/);
+const directWeb=fs.readFileSync('src/65_QuizAsistenciaWebApp.gs','utf8');
+assert.match(directWeb,/registrarCalificacionesCalculadasDraft_\(String\(course.id\),workId,payload\)/);
+console.log('Calculated draft batch writer: regression checks passed');
