@@ -118,7 +118,7 @@ console.log('PASS: Forms completo importa con y sin TURNED_IN; preserva notas ex
  const ctx={QUIZ_PIPELINE:{SPREADSHEET_ID:'test',QUIZZES_SHEET:'quizzes'},
  SpreadsheetApp:{openById:()=>({getSheetByName:()=>null})},
  FormApp:{openByUrl(){throw Error('public URL not directly editable');},openById:id=>forms[id]},
- MimeType:{GOOGLE_FORMS:'forms'},DriveApp:{getFilesByType(){let i=0;return {hasNext:()=>i<inventory.length,next:()=>({getId:()=>inventory[i++]})};}},
+ Drive:{Files:{list(options){assert.equal(options.q,"mimeType = 'application/vnd.google-apps.form' and trashed = false");assert.equal(options.fields,'nextPageToken,incompleteSearch,files(id)');assert.equal(options.corpora,'user');const i=Number(options.pageToken||0);return {files:inventory.slice(i,i+1).map(id=>({id})),nextPageToken:i+1<inventory.length?String(i+1):undefined};}}},
  LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},
  Classroom:{Courses:{Students:{list:()=>({students:[{userId:'u1',profile:{emailAddress:'student@example.edu'}}]})},CourseWork:{get:()=>({maxPoints:100,materials:[{link:{url:publicUrl+'?usp=sharing'}}]}),StudentSubmissions:{list:()=>({studentSubmissions:[sub]}),get:()=>({...sub}),patch:(body,_c,_w,_id,opt)=>{assert.equal(opt.updateMask,'draftGrade');assert.deepEqual(Object.keys(body),['draftGrade']);sub.draftGrade=body.draftGrade;writes++;}}}}}};
  vm.createContext(ctx);
@@ -128,5 +128,8 @@ console.log('PASS: Forms completo importa con y sin TURNED_IN; preserva notas ex
  assert.equal(run().unchanged,1);assert.equal(writes,1);
  inventory=['wrong'];assert.throws(run,/FORMS_LINK_NOT_RESOLVABLE/);assert.equal(writes,1);
  forms.other=candidate('other',publicUrl);inventory=['right','other'];assert.throws(run,/FORMS_LINK_AMBIGUOUS/);assert.equal(writes,1);
+ ctx.Drive.Files.list=()=>{throw Error('403 insufficient permission');};assert.throws(run,/FORMS_DRIVE_METADATA_AUTH_FAILED/);assert.equal(writes,1);
+ ctx.Drive.Files.list=()=>({incompleteSearch:true});assert.throws(run,/FORMS_DRIVE_METADATA_INCOMPLETE/);assert.equal(writes,1);
+ ctx.Drive.Files.list=()=>({files:[],nextPageToken:'repeat'});assert.throws(run,/FORMS_DRIVE_METADATA_PAGINATION_INVALID/);assert.equal(writes,1);
  console.log('PASS: public responder URL exact match, missing/ambiguous fail closed, draft-only and idempotence');
 }
