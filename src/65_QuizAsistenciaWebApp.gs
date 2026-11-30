@@ -369,7 +369,9 @@ function ejecutarUaqExecutorWeb_(p){
     result=cerrarMateria({courseId:String(course.id),unidades:unidades,ponderaciones:ponderaciones});
   }else if(operation==='cerrarUnidad'){
     const unidad=validarCierreUnidadWeb_(p,source);
-    result=cerrarUnidad({courseId:String(course.id),unidad:unidad});
+    result=cerrarUnidad({courseId:String(course.id),unidad:unidad,
+      ponderaciones:source.ponderaciones,modoActividades:source.modoActividades,
+      examCourseWorkId:source.examCourseWorkId,finalCourseWorkId:source.finalCourseWorkId});
   }else{
     const payload=normalizarPayloadAcademicoWeb_(course,{params:source});
     if(operation==='actividad')result=payload.modo==='ACTIVIDAD_SIMPLE'
