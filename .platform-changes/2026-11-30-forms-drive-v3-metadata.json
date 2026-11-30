@@ -1,0 +1,11 @@
+{
+  "mode": "PLATFORM_CHANGE",
+  "authorized": true,
+  "requestedByUser": true,
+  "authorizationText": "Revisa la probable incompatibilodad entre los permisos disponibles y el método utilizado. Aprovecha el servicio avanzado Drive.Files.list que ya está habilitado, sin ampliar innecesariamente los permisos OAuth.",
+  "reason": "Replace DriveApp enumeration with existing authorized advanced Drive v3 metadata listing, retaining exact URL identity and draft-only import.",
+  "allowedChangedPaths": [
+    "src/04_MonitorCalificaciones.gs",
+    "scripts/test-forms-import-without-turnedin.mjs"
+  ]
+}
