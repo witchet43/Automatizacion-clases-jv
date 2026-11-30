@@ -1,0 +1,12 @@
+{
+  "mode": "PLATFORM_CHANGE",
+  "authorized": true,
+  "requestedByUser": true,
+  "authorizationText": "Libera en producción y certifica mediante una ejecucion real",
+  "reason": "Explicit authenticated simple DRAFT assignment mode; reuse canonical WebApp, no new deployment or Forms. Regression integrated in existing CI.",
+  "allowedChangedPaths": [
+    "src/65_QuizAsistenciaWebApp.gs",
+    "scripts/test-simple-activity-draft.mjs",
+    ".github/workflows/validate-minimal-academic-operations.yml"
+  ]
+}
